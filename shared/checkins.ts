@@ -20,8 +20,27 @@ export function checkInsFor(task:Task):{kind:CheckInKind;at:number}[] {
   const evening=new Date(`${task.due}T${DAY_FOLLOW_UP}:00`).getTime();
   return [{kind:'due',at},{kind:'followup',at:task.time ? at+FOLLOW_UP_MS : Math.max(evening,at+FOLLOW_UP_MS)}];
 }
-export function upcomingCheckIns(tasks:Task[],now:number) {
-  return tasks.flatMap(task=>checkInsFor(task).map(c=>({task,...c}))).filter(v=>v.at>now).sort((a,b)=>a.at-b.at).slice(0,60);
+/**
+ * The tasks this device reminds about, with the workspace (scope) each belongs to. Signed in: every workspace of
+ * that account, not only the one on screen, so switching workspace never silences the others. Signed out: the
+ * device's own tasks. Team tasks assigned to someone else are theirs to be reminded about, and workspaces the
+ * account is no longer a member of are skipped (when the membership list is known).
+ * Scopes are named `guest` or `<userId>:<workspaceId>`, as in the app's storage.
+ */
+export function reminderTasks(scopes:Record<string,{ records:Record<string,unknown> }>, userId:string|null, workspaceIds:string[]):{ scope:string; task:Task }[] {
+  const prefix = userId ? `${userId}:` : null;
+  return Object.entries(scopes).flatMap(([scope, data]) => {
+    if (prefix ? !scope.startsWith(prefix) : scope !== 'guest') return [];
+    if (prefix && workspaceIds.length && !workspaceIds.includes(scope.slice(prefix.length))) return [];
+    return Object.values(data.records)
+      .filter((record):record is Task => (record as Task | undefined)?.kind === 'task')
+      .filter(task => !userId || !task.assigneeId || task.assigneeId === userId)
+      .map(task => ({ scope, task }));
+  });
+}
+/** The nearest check-ins after `now`, at most `max` (phones keep a limited number of scheduled notifications). */
+export function upcomingCheckIns(tasks:Task[],now:number,max=60) {
+  return tasks.flatMap(task=>checkInsFor(task).map(c=>({task,...c}))).filter(v=>v.at>now).sort((a,b)=>a.at-b.at).slice(0,Math.max(0,max));
 }
 /** Moves a task to the same time tomorrow and clears its snooze/dismissal, so it is checked in on again. */
 export function moveToTomorrow(task:Task, now=new Date()):Task {
@@ -33,7 +52,7 @@ export function moveToTomorrow(task:Task, now=new Date()):Task {
 // Notification wording: a greeting for the time of day the notification arrives, then a short line about the task.
 // A few phrasings rotate per task so repeated reminders don't read like a template.
 const pick = <T,>(task:Task, options:T[]) => options[[...task.id].reduce((sum,c)=>sum+c.charCodeAt(0),0) % options.length]!;
-function greeting(at:number, language:Language, name:string) {
+export function greeting(at:number, language:Language, name:string) {
   const hour=new Date(at).getHours(), first=name.trim().split(/\s+/)[0] ?? '';
   const [ar,en,emoji]=hour<12?['صباح الخير','Good morning','☀️']:hour<17?['أهلاً','Hi','👋']:['مساء الخير','Good evening','🌙'];
   return language==='ar' ? `${ar}${first?` يا ${first}`:''} ${emoji}` : `${en}${first?`, ${first}`:''} ${emoji}`;

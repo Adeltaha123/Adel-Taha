@@ -7,11 +7,15 @@ App (website): <https://mypa-api.mohamed-tamer.workers.dev> — the old GitHub P
 ## Features
 
 - Today overview, tasks with search, priority matrix, checklists, schedules, assignment and undo; notes and habits.
+- Repeating tasks: daily, Sun–Thu work days, weekly on chosen days, monthly, yearly, every N; set in the task editor, by voice or the assistant ("كل يوم حد الساعة ١٠"), or by command. Completing one keeps it in history and adds the next ([shared/recurrence.ts](shared/recurrence.ts)).
 - 4-digit PIN lock, with optional unlock like the phone itself: Face ID, fingerprint, or the phone's own PIN. On the website the browser's Face ID / fingerprint login is used where available.
 - Accounts, automatic sync, offline edits, conflict resolution, and personal/team workspaces with single-use invitations.
 - Plans: Free (60 AI/voice requests a month), Personal (149 EGP/month, unlimited AI), and Team (499 EGP/month, up to 10 members with Owner, Admin, Member and Viewer roles; unlimited AI for every member). See [plans and roles](docs/PLANS.md).
 - Assistant: server-backed AI chat, voice transcription, speech playback, and reviewed task/note suggestions. See [setup and privacy](docs/ASSISTANT.md).
 - English/Arabic typed commands that work offline, and local task check-ins with snooze. See [reminders and saving](docs/TASK-CHECKINS.md).
+- Push notifications: tasks assigned to you, tasks you assigned being done, new team members, and an AI-written morning briefing, on the website now and on phones after a one-time Expo setup. See [push](docs/PUSH.md).
+- Board (To do / Doing / Done) and calendar (month and week, with repeating tasks on their coming dates) views of tasks; comments on tasks; photos and files attached to tasks and notes; backups to a file and back; and a weekly review every Sunday. See [attachments, comments, board, calendar, backups](docs/FILES.md).
+- Morning briefing: a daily notification (and the Today screen's "Your day" card) summarising what is due, what comes first, what matters most, what is overdue and what clashes, in Egyptian Arabic or English.
 
 ## Run
 
@@ -53,6 +57,6 @@ See [architecture](docs/ARCHITECTURE.md) and [deployment](docs/DEPLOYMENT.md).
 
 ## Limits
 
-The PIN hides the app from other people; it does not encrypt stored data. Cloud sync covers text records and assignments, not audio. Server passwords are hashed. A sign-in lasts 30 days and renews while the app is used, so each device signs in once. Email verification, password recovery, and account deletion are not implemented.
+The PIN hides the app from other people; it does not encrypt stored data. Cloud sync covers text records and assignments, not audio. Server passwords are hashed. A sign-in lasts 30 days and renews while the app is used, so each device signs in once. "Forgot password?" works with a one-time recovery code given at registration; email confirmation and reset emails also work once an email service is connected ([recovery](docs/EMAIL.md)). Account → Delete account removes the account and everything only it had, after asking for the password (or the email, for Google/Apple accounts); teams it owned pass to their next admin or member ([server/account.ts](server/account.ts)). Several open tabs of the website merge their saves item by item, so two tabs editing at the same moment both keep their changes.
 
 The website works on each device without an account. Accounts, sync, and the assistant need the API hosted somewhere public (GitHub Pages only hosts the website). Microphone, notifications, and Face ID still need testing on real phones; signed store builds have not been produced.

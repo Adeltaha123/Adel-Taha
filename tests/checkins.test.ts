@@ -1,9 +1,26 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {checkInTime,checkInMessage,checkInsFor,FOLLOW_UP_MS,moveToTomorrow,scheduleKey,upcomingCheckIns} from '../shared/checkins.js';
+import {checkInTime,checkInMessage,checkInsFor,FOLLOW_UP_MS,moveToTomorrow,reminderTasks,scheduleKey,upcomingCheckIns} from '../shared/checkins.js';
 import {recordSchema} from '../server/records.js';
 import {mutationsFor} from '../shared/sync.js';
 import type {Task} from '../shared/domain.js';
+test('reminders cover every workspace of the account, but not team tasks assigned to someone else',()=>{
+  const task=(id:string,extra:Partial<Task>={}):Task=>({id,kind:'task',title:id,q:2,done:false,items:[],due:'2026-10-30',time:'09:00',...extra});
+  const scopes={
+    guest:{records:{device:task('device')}},
+    'me:personal':{records:{mine:task('mine'),note:{id:'note',kind:'note',type:'note',text:'not a task'}}},
+    'me:team':{records:{unassigned:task('unassigned'),forMe:task('forMe',{assigneeId:'me'}),forHala:task('forHala',{assigneeId:'hala'})}},
+    'me:oldteam':{records:{old:task('old')}},
+    'someone:personal':{records:{theirs:task('theirs')}},
+  };
+  const ids=(items:{scope:string;task:Task}[])=>items.map(i=>`${i.scope}/${i.task.id}`).sort();
+  // Signed in: all of the account's workspaces, whichever is on screen; never another account's or the device's own.
+  assert.deepEqual(ids(reminderTasks(scopes,'me',['personal','team'])),['me:personal/mine','me:team/forMe','me:team/unassigned']);
+  // Before the membership list has loaded (offline start), no workspace is dropped.
+  assert.deepEqual(ids(reminderTasks(scopes,'me',[])),['me:oldteam/old','me:personal/mine','me:team/forMe','me:team/unassigned']);
+  // Signed out: only the device's own tasks.
+  assert.deepEqual(ids(reminderTasks(scopes,null,[])),['guest/device']);
+});
 test('check-ins respect due times, completion, snooze, dismissal and schedule changes',()=>{
   const task:Task={id:'t',kind:'task',title:'Review',q:2,done:false,items:[],due:'2026-10-30',time:'09:00'};
   const due=new Date('2026-10-30T09:00:00').getTime();

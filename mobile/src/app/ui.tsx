@@ -27,6 +27,10 @@ export const icons = {
   search:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-4-4',
   finger:'M12 11v3a7 7 0 0 1-1.5 4.3M8.5 7.5A5 5 0 0 1 17 11v1.5a12 12 0 0 1-.8 4.3M5.6 9.6A7 7 0 0 1 19 11v1M8 13.5a10 10 0 0 1-1.6 4.8M14.5 13.5a14 14 0 0 1-1.2 5.5M4 6.5A9.5 9.5 0 0 1 21 9',
   back:'M15 6l-6 6 6 6',
+  bell:'M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15ZM10 21a2 2 0 0 0 4 0',
+  file:'M6 3h8l4 4v14H6ZM14 3v4h4M9 12h6M9 16h6',
+  calendar:'M4 6h16v15H4ZM4 10h16M8 3v4M16 3v4',
+  forward:'M9 6l6 6-6 6',
 };
 export function Icon({ name, size=22, color, width=1.8 }: { name:keyof typeof icons; size?:number; color:string; width?:number }) {
   return <Svg width={size} height={size} viewBox="0 0 24 24" fill="none"><Path d={icons[name]} stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round"/></Svg>;

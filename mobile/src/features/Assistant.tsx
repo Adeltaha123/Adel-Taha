@@ -7,18 +7,26 @@ import { clashWarning, scheduleClashes } from '../../../shared/conflicts';
 import type { Task } from '../../../shared/domain';
 import type { AssistantReply, AssistantAction } from '../../../shared/assistant';
 import { dayKey } from '../../../shared/productivity';
-import { api, put, useStore } from '../data/store';
+import { api, complete, put, useStore } from '../data/store';
 import type { Conversation } from '../../../shared/domain';
 import { voiceStatus } from '../services/assistant';
 import { VoiceInput } from './VoiceInput';
 import { Button, Card, Chip, Eyebrow, Field, IconButton, Label, Notice, styles, useText, useTheme } from '../app/ui';
 type Message = { id:string; role:'user'|'assistant'; content:string; actions?:AssistantAction[] };
 const prompts = [['Help me plan my day','ساعدني في التخطيط ليومي'],['Break a big task into small steps','قسّم مهمة كبيرة إلى خطوات صغيرة'],['Help me prioritize my tasks','ساعدني في ترتيب أولوياتي']] as const;
+// The saved chat must stay within the server's record rules (100 messages, 12,000 characters each, 100,000 in all)
+// or it cannot sync; keep the newest messages that fit, with room left for the record's other fields.
+function storedMessages(messages:Message[]) {
+  const kept = messages.slice(-100).map(({id,role,content}) => ({id,role,content:content.slice(0,12000)}));
+  let size = JSON.stringify(kept).length;
+  while (kept.length > 1 && size > 90_000) size -= JSON.stringify(kept.shift()).length + 1;
+  return kept;
+}
 export function Assistant() {
   const s = useStore(), t = useText(), c = useTheme(), historyId = 'assistant_history_'+(s.session?.user.id ?? 'guest');
   const [messages,setMessages] = useState<Message[]>(() => (s.records[historyId]?.messages as Message[] | undefined) ?? []), [draft,setDraft] = useState(''), [busy,setBusy] = useState(false), [voiceBusy,setVoiceBusy] = useState(false), [error,setError] = useState(''), [reason,setReason] = useState<string|null|undefined>(undefined), [applied,setApplied] = useState<string[]>([]), [speaking,setSpeaking] = useState<string|null>(null);
   const alive = useRef(true), lock = useRef(false), scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  function saveConversation(next:Message[]) { setMessages(next); put<Conversation>({id:historyId,kind:'conversation',messages:next.slice(-100).map(({id,role,content})=>({id,role,content})),updated:Date.now()}); }
+  function saveConversation(next:Message[]) { setMessages(next); put<Conversation>({id:historyId,kind:'conversation',messages:storedMessages(next),updated:Date.now()}); }
   useEffect(() => { alive.current = true; void voiceStatus(!!s.session,t).then(r => { if (alive.current) setReason(r); });
     const listener = AppState.addEventListener('change',state => { if (state !== 'active') void Speech.stop(); });
     return () => { alive.current = false; listener.remove(); void Speech.stop(); };
@@ -35,7 +43,7 @@ export function Assistant() {
   }
   function apply(a:AssistantAction,id:string) {
     if (applied.includes(id)) return;
-    if (a.type === 'complete_task') { const task = s.records[a.targetId!]; if (!task || task.kind !== 'task' || task.done || task.title !== a.title) { setError(t('This task is no longer available to complete.','هذه المهمة غير متاحة للإكمال.')); return; } put({ ...task,id:a.targetId!,done:true }); }
+    if (a.type === 'complete_task') { const task = s.records[a.targetId!]; if (!task || task.kind !== 'task' || task.done || task.title !== a.title) { setError(t('This task is no longer available to complete.','هذه المهمة غير متاحة للإكمال.')); return; } complete({ ...task,id:a.targetId! } as unknown as Task); } // A repeating task also gets its next one.
     else put(proposedRecord(a,randomUUID(),Date.now()));
     setApplied(old => [...old,id]);
   }

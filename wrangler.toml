@@ -14,14 +14,27 @@ not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
 [vars]
-API_ORIGINS = "https://adeltaha123.github.io,http://localhost:8081,http://127.0.0.1:8081"
+# No localhost here: a browser on a developer's PC must not reach live accounts. Local work uses the local API
+# (npm run expo:dev). The website itself is same-origin and phone apps send no origin, so neither needs an entry.
+API_ORIGINS = "https://adeltaha123.github.io"
 NODE_ENV = "production"
 # The free plan allows about 10 ms of CPU per request; 10,000 PBKDF2 rounds stays well inside it.
 # On the $5 Workers plan raise this (for example to 210000); existing passwords upgrade at their next login.
 PASSWORD_ITERATIONS = "10000"
+# Web Push (server/push.ts): the public half of the VAPID key; the private half is the secret VAPID_PRIVATE_KEY.
+VAPID_PUBLIC_KEY = "BPLaOs6T83UIRDfjHYFKzZZrNRAknhztGjEEY_TCXCjGq1TYdacsoZi3orxB0ofhIU_AsxCA18O-onq_K6Pvkns"
+VAPID_SUBJECT = "https://mypa-api.mohamed-tamer.workers.dev"
+# Attachments (server/files.ts): MB of photos and files each workspace may hold, in the D1 database (500 MB in all on
+# the free plan). See docs/FILES.md.
+FILES_QUOTA_MB = "25"
 # Who people contact to subscribe, shown on the Account screen.
 SUBSCRIBE_CONTACT = ""
-# Secrets are set with `npx wrangler secret put NAME`, never here: OPENAI_API_KEY, ADMIN_TOKEN.
+# Secrets are set with `npx wrangler secret put NAME`, never here: OPENAI_API_KEY, ADMIN_TOKEN, VAPID_PRIVATE_KEY, PASSWORD_PEPPER
+# (never lose or change PASSWORD_PEPPER: see docs/CLOUDFLARE.md).
+
+# Every 5 minutes: send the AI morning briefings that are due (server/briefings.ts). Free plan: up to 5 cron triggers.
+[triggers]
+crons = ["*/5 * * * *"]
 
 [[d1_databases]]
 binding = "DB"

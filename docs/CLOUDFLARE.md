@@ -24,6 +24,14 @@ The token needs the **Edit Cloudflare Workers** template plus **Account â†’ D1 â
 | `OPENAI_API_KEY` | secret | Voice transcription and the assistant |
 | `OPENAI_MODEL`, `OPENAI_TRANSCRIBE_MODEL` | secret | The chat and transcription models (copied from `.env`) |
 | `ADMIN_TOKEN` | secret, and `.env` | Lets `npm run plan` change subscriptions |
+| `PASSWORD_PEPPER` | secret, and `.env` | Key mixed into every password hash (see below) |
+| `BREVO_API_KEY` | secret, and `.env` | Sends verification and password-reset emails ([EMAIL.md](EMAIL.md)); without it they are off |
+| `EMAIL_FROM` | `wrangler.toml`, and `.env` | The sender address verified in Brevo |
+| `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT` | `wrangler.toml` | Web Push: identifies My PA to browsers' push services ([PUSH.md](PUSH.md)) |
+| `VAPID_PRIVATE_KEY` | secret, and `.env` | Web Push signing key; changing it means every browser turns push on again |
+| `BRIEFING_BATCH` | optional var | Morning briefings sent per 5-minute run (default 3, for the free plan's limits) |
+
+**`PASSWORD_PEPPER` must never be lost or changed.** Passwords are stored as PBKDF2 of the password keyed with this secret, so a copy of the database (an export, a backup, a leaked token) is useless for guessing passwords without it; that is what makes the free plan's 10,000 rounds safe. Every password saved since it was set can only be checked with it: if it is deleted or replaced, nobody can sign in with a password until the admin sets new passwords for them (Admin panel). Keep the value from `.env` in a password manager as well. Passwords saved before it was set keep working and switch to keyed hashes at each person's next sign-in. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
 
 Change a secret with `npx wrangler secret put NAME` (with `CLOUDFLARE_API_TOKEN` set), then it applies immediately. Change a `wrangler.toml` value and run `npm run deploy`.
 
@@ -38,9 +46,9 @@ runs read-only checks (health, CORS for the website, sign-in providers, password
 ## Free plan limits
 
 - **100,000 requests a day.** Each open app syncs about every 30 seconds while in use, which is plenty for a personal user or small team.
-- **About 10 ms of CPU per request.** This is why new passwords use 10,000 PBKDF2 rounds (old scrypt passwords still work and are upgraded at the next login), voice recordings are uploaded as the raw request body, and sync writes are single conditional statements. On the $5/month Workers plan, raise `PASSWORD_ITERATIONS` to 210000; passwords upgrade as people sign in.
+- **About 10 ms of CPU per request.** This is why new passwords use 10,000 PBKDF2 rounds, keyed with `PASSWORD_PEPPER` so a leaked database cannot be cracked (old scrypt passwords still work and are upgraded at the next login), voice recordings are uploaded as the raw request body, and sync writes are single conditional statements. On the $5/month Workers plan, raise `PASSWORD_ITERATIONS` to 210000; passwords upgrade as people sign in.
 - **D1: 5 GB of storage, 5 million rows read and 100,000 rows written a day.**
-- **Rate limits** (sign-in attempts, AI requests) are counted per Cloudflare location rather than globally.
+- **Rate limits** use the caller's address from `CF-Connecting-IP`, which Cloudflare sets and callers cannot fake. Signed-in people are counted per account, whether they sign in with a token (phones) or the cookie (website), at 180 requests a minute each, so people sharing one mobile-carrier address don't block each other; a made-up token counts as no sign-in. Every address also has a ceiling of 600 a minute. These counts are kept per Cloudflare location. Password guessing is limited per account in D1, so it holds everywhere: each sign-in attempt is counted before the password is checked, so after 10 attempts for one email within 15 minutes, more are refused until the 15 minutes are up, even when sent all at once (table `login_failures`; a correct password clears it). Someone who knows an email can therefore keep that account waiting by guessing. The admin setting a new password (or re-enabling the account) lifts the lock at once; Google/Apple sign-in also works if the account had linked it.
 
 ## Backups
 

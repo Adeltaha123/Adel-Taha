@@ -67,6 +67,24 @@ const TABLES = [
   'CREATE INDEX IF NOT EXISTS ai_events_user ON ai_events(user_id, at)',
   'CREATE TABLE IF NOT EXISTS promo_codes (code TEXT PRIMARY KEY, plan TEXT NOT NULL, percent INTEGER NOT NULL, max_uses INTEGER, uses INTEGER NOT NULL DEFAULT 0, expires INTEGER, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, note TEXT NOT NULL DEFAULT \'\')',
   'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+  // Wrong passwords per email in the current 15-minute window; see the login route in app.ts.
+  'CREATE TABLE IF NOT EXISTS login_failures (email TEXT PRIMARY KEY, count INTEGER NOT NULL, started INTEGER NOT NULL)',
+  // Push notifications (server/push.ts): one row per browser (Web Push) or phone (Expo token). id is a hash of the
+  // endpoint or token, so subscribing again updates the row; language and time zone shape what is sent and when.
+  'CREATE TABLE IF NOT EXISTS push_subscriptions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT, auth TEXT, language TEXT NOT NULL, tz TEXT NOT NULL, created INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions(user_id)',
+  // The day (in the person's time zone) of the last AI morning briefing sent by push, so it goes once a day.
+  'CREATE TABLE IF NOT EXISTS briefings_sent (user_id TEXT PRIMARY KEY, day TEXT NOT NULL)',
+  // The same for the weekly review on Sundays (shared/review.ts).
+  'CREATE TABLE IF NOT EXISTS reviews_sent (user_id TEXT PRIMARY KEY, day TEXT NOT NULL)',
+  // Attached photos and files (server/files.ts): one row per file, its contents in base64 pieces of at most 512 KB,
+  // so no request or database value comes near the limits. `complete` once every piece has arrived.
+  'CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), created_by TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, chunks INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS files_workspace ON files(workspace_id)',
+  'CREATE TABLE IF NOT EXISTS file_chunks (file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(file_id,n))',
+  // One-time links sent by email (server/recovery.ts): kind 'verify' or 'reset', stored as a hash like sessions.
+  'CREATE TABLE IF NOT EXISTS email_tokens (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind)',
 ];
 // Columns added after the first release; existing databases gain them in place.
 const COLUMNS: [table: string, column: string, definition: string][] = [
@@ -81,6 +99,10 @@ const COLUMNS: [table: string, column: string, definition: string][] = [
   ['users', 'disabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'promo_code', 'TEXT'], // The code the user entered, shown to the admin when activating a plan.
+  ['oauth_flows', 'link_subject', 'TEXT'], // Provider account verified for a link flow; linked only at a valid hand-off.
+  ['ai_usage', 'paid', 'INTEGER NOT NULL DEFAULT 0'], // Requests made while AI was unlimited (see useAi in plans.ts).
+  ['users', 'email_verified', 'INTEGER NOT NULL DEFAULT 0'], // 1 once the owner of the email proved it (server/recovery.ts).
+  ['users', 'recovery_hash', 'TEXT'], // Hash of the account's one-time recovery code, if it has one (server/recovery.ts).
 ];
 /** Creates or upgrades the schema; safe to run on every start. */
 export async function migrate(db: Db) {
@@ -89,4 +111,6 @@ export async function migrate(db: Db) {
     const existing = await db.all<{ name: string }>(`PRAGMA table_info(${table})`);
     if (!existing.some(c => c.name === column)) await db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
+  // Google, Apple and Meta check the email before they sign anyone in, so those accounts count as verified.
+  await db.run('UPDATE users SET email_verified=1 WHERE email_verified=0 AND id IN (SELECT user_id FROM oauth_identities)');
 }

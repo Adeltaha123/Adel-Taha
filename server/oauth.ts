@@ -11,7 +11,7 @@ type Provider='google'|'apple'|'facebook';
 type Identity={sub:string;email:string;name:string};
 type Config={origin?:string;returnUrl?:string;googleId?:string;googleSecret?:string;appleId?:string;appleTeam?:string;appleKeyId?:string;applePrivateKey?:string;metaId?:string;metaSecret?:string;allowExpoGo?:boolean};
 export interface OAuthOptions {config?:Config;fetch?:typeof fetch;keys?:Partial<Record<'google'|'apple',JWTVerifyGetKey>>;now?:()=>number}
-type Flow={id:string;provider:Provider;poll_hash:string;state_hash:string;nonce:string;verifier:string;expires:number;status:string;user_id:string|null;link_user:string|null;handoff_hash:string|null;return_url:string|null};
+type Flow={id:string;provider:Provider;poll_hash:string;state_hash:string;nonce:string;verifier:string;expires:number;status:string;user_id:string|null;link_user:string|null;handoff_hash:string|null;return_url:string|null;link_subject:string|null};
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const random=()=>randomBytes(32).toString('base64url');
 const providerSchema=z.enum(['google','apple','facebook']);
@@ -20,18 +20,27 @@ const GRAPH='https://graph.facebook.com/v21.0';
 const page=(success:boolean)=>`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>My PA</title><body style="font-family:system-ui;background:#F3F5F2;color:#14201C;padding:48px 24px;text-align:center"><h1>My PA</h1><h2>${success?'تم تسجيل الدخول':'تعذّر تسجيل الدخول'}</h2><p>${success?'ارجع إلى التطبيق لإكمال الدخول.':'ارجع إلى التطبيق وحاول مرة أخرى.'}</p><p>${success?'You can return to My PA now.':'Return to My PA and try again.'}</p></body></html>`;
 /* The app says where the browser should hand back to. Only the app's own schemes, plus Expo Go
    during development, are allowed; the hand-off alone is useless without the app's poll token. */
+/** localhost, or an IPv4 address in a private range (10/8, 172.16/12, 192.168/16, 127/8). */
+function privateHost(host:string) {
+  if(host==='localhost')return true;
+  const p=/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)?.slice(1).map(Number);
+  if(!p||p.some(n=>n>255))return false;
+  return p[0]===10||p[0]===127||(p[0]===192&&p[1]===168)||(p[0]===172&&p[1]!>=16&&p[1]!<=31);
+}
 function allowedReturn(value:string|undefined,allowExpoGo:boolean) {
   try {
     const url=new URL(value??'');
     if(url.username||url.password||url.search||url.hash)return '';
     if((url.protocol==='mypa:'||url.protocol==='maktb:')&&url.hostname==='auth'&&(url.pathname===''||url.pathname==='/'))return `${url.protocol}//auth`;
-    if(allowExpoGo&&url.protocol==='exp:'&&url.hostname&&url.pathname==='/--/auth')return url.href;
+    // Expo Go during development only, and only to a computer on the local network: an exp:// address on the internet
+    // would let anyone receive the sign-in hand-off by starting the flow and sending its link to someone else.
+    if(allowExpoGo&&url.protocol==='exp:'&&privateHost(url.hostname)&&url.pathname==='/--/auth')return url.href;
   }catch{}
   return '';
 }
-type Hooks={session:(user:User)=>Promise<unknown>;workspaceStatements:(id:string,name:string,personal:boolean)=>{statements:Statement[]};userFor:(c:Context)=>Promise<User>;limit:(name:string,max:number)=>MiddlewareHandler};
+type Hooks={session:(user:User,c?:Context)=>Promise<unknown>;workspaceStatements:(id:string,name:string,personal:boolean)=>{statements:Statement[]};userFor:(c:Context)=>Promise<User>;limit:(name:string,max:number)=>MiddlewareHandler};
 export function registerOAuth(app:Hono,db:Db,hooks:Hooks,options:OAuthOptions={}) {
-  const env=process.env,config=options.config??{origin:env.OAUTH_PUBLIC_ORIGIN,returnUrl:env.OAUTH_APP_RETURN_URL,googleId:env.GOOGLE_CLIENT_ID,googleSecret:env.GOOGLE_CLIENT_SECRET,appleId:env.APPLE_CLIENT_ID,appleTeam:env.APPLE_TEAM_ID,appleKeyId:env.APPLE_KEY_ID,applePrivateKey:env.APPLE_PRIVATE_KEY,metaId:env.META_APP_ID,metaSecret:env.META_APP_SECRET,allowExpoGo:env.NODE_ENV!=='production'};
+  const env=process.env,config=options.config??{origin:env.OAUTH_PUBLIC_ORIGIN,returnUrl:env.OAUTH_APP_RETURN_URL,googleId:env.GOOGLE_CLIENT_ID,googleSecret:env.GOOGLE_CLIENT_SECRET,appleId:env.APPLE_CLIENT_ID,appleTeam:env.APPLE_TEAM_ID,appleKeyId:env.APPLE_KEY_ID,applePrivateKey:env.APPLE_PRIVATE_KEY,metaId:env.META_APP_ID,metaSecret:env.META_APP_SECRET,allowExpoGo:env.OAUTH_ALLOW_EXPO_GO==='1'};
   const now=options.now??Date.now,transport=options.fetch??fetch,allowExpoGo=config.allowExpoGo??false;
   let origin='';try{const url=new URL(config.origin??'');if(url.protocol==='https:'&&!url.username&&!url.password)origin=url.origin;}catch{}
   const defaultReturn=allowedReturn(config.returnUrl||'mypa://auth',false);
@@ -112,17 +121,30 @@ export function registerOAuth(app:Hono,db:Db,hooks:Hooks,options:OAuthOptions={}
       let userId=linked?.user_id;
       if(flow.link_user&&userId&&userId!==flow.link_user)throw new Error('Identity belongs to another account');
       const writes:Statement[]=[];
+      let linkSubject:string|null=null;
       if(!userId){
-        if(flow.link_user)userId=flow.link_user;
+        // A link is only written at /poll, after the hand-off proves this browser returned to the app that started
+        // the flow. Writing it here let anyone send their own link URL to a victim and attach the victim's provider
+        // account to theirs, so the victim's later "Continue with Google" signed in to the attacker's account.
+        if(flow.link_user){userId=flow.link_user;linkSubject=identity.sub;}
         else {
-          if(await db.get('SELECT id FROM users WHERE email=?',identity.email))throw new Error('Sign in with email and link this provider from Account');
-          userId=randomUUID();
           // Social accounts get a random hash no password produces; they sign in through the provider.
-          writes.push(['INSERT INTO users (id,email,name,password,created) VALUES (?,?,?,?,?)',userId,identity.email,identity.name,`pbkdf2$1$${randomBytes(16).toString('hex')}${randomBytes(32).toString('hex')}`,now()],...hooks.workspaceStatements(userId,'Personal',true).statements);
+          const noPassword=`pbkdf2$1$${randomBytes(16).toString('hex')}${randomBytes(32).toString('hex')}`;
+          const owner=await db.get<{id:string;email_verified:number}>('SELECT id,email_verified FROM users WHERE email=?',identity.email);
+          if(owner?.email_verified)throw new Error('Sign in with email and link this provider from Account');
+          if(owner){
+            // An account with this email that never proved it: the provider has just proved who owns the email, so the
+            // account is theirs. Its password (which someone else may have set) and every session end.
+            userId=owner.id;
+            writes.push(['UPDATE users SET email_verified=1,password=? WHERE id=?',noPassword,owner.id],['DELETE FROM sessions WHERE user_id=?',owner.id]);
+          } else {
+            userId=randomUUID();
+            writes.push(['INSERT INTO users (id,email,name,password,created,email_verified) VALUES (?,?,?,?,?,1)',userId,identity.email,identity.name,noPassword,now()],...hooks.workspaceStatements(userId,'Personal',true).statements);
+          }
+          writes.push(['INSERT INTO oauth_identities VALUES (?,?,?)',p,identity.sub,userId]);
         }
-        writes.push(['INSERT INTO oauth_identities VALUES (?,?,?)',p,identity.sub,userId]);
       }
-      writes.push(["UPDATE oauth_flows SET status='complete',user_id=?,handoff_hash=? WHERE id=?",userId,hash(handoff),flow.id]);
+      writes.push(["UPDATE oauth_flows SET status='complete',user_id=?,handoff_hash=?,link_subject=? WHERE id=?",userId,hash(handoff),linkSubject,flow.id]);
       await db.batch(writes);
       const target=new URL(flow.return_url||defaultReturn);target.searchParams.set('flowId',flow.id);target.searchParams.set('handoff',handoff);
       return c.redirect(target.href,302);
@@ -130,7 +152,7 @@ export function registerOAuth(app:Hono,db:Db,hooks:Hooks,options:OAuthOptions={}
   }
   app.get('/api/auth/oauth/callback/:provider',callback);
   app.post('/api/auth/oauth/callback/:provider',bodyLimit({maxSize:16000,onError:failed}),callback);
-  app.post('/api/auth/oauth/poll',hooks.limit('oauth-poll',60),async c=>{
+  app.post('/api/auth/oauth/poll',hooks.limit('oauth-poll',120),async c=>{
     const input=await body(c,z.object({flowId:z.string().length(43),pollToken:z.string().length(43),handoff:z.string().length(43)}));
     const flow=await db.get<Flow>('SELECT * FROM oauth_flows WHERE id=? AND poll_hash=? AND expires>?',input.flowId,hash(input.pollToken),now());
     if(!flow)throw new PublicError(400,'Sign-in expired or was already used. Please start again.');
@@ -138,8 +160,14 @@ export function registerOAuth(app:Hono,db:Db,hooks:Hooks,options:OAuthOptions={}
     if(flow.status!=='complete')return c.json({status:'pending'});
     if(flow.handoff_hash!==hash(input.handoff))throw new PublicError(400,'Sign-in must return to the app that started it.');
     if(!await db.run('DELETE FROM oauth_flows WHERE id=?',flow.id))throw new PublicError(400,'Sign-in expired or was already used. Please start again.');
-    if(flow.link_user)return c.json({status:'linked'});
+    if(flow.link_user){
+      if(flow.link_subject&&!await db.run('INSERT OR IGNORE INTO oauth_identities VALUES (?,?,?)',flow.provider,flow.link_subject,flow.link_user)){
+        const owner=await db.get<{user_id:string}>('SELECT user_id FROM oauth_identities WHERE provider=? AND subject=?',flow.provider,flow.link_subject);
+        if(owner?.user_id!==flow.link_user)throw new PublicError(409,`This ${names[flow.provider]} account is already linked to another My PA account.`);
+      }
+      return c.json({status:'linked'});
+    }
     const user=await db.get<User>('SELECT id,email,name FROM users WHERE id=?',flow.user_id!);
-    return c.json({status:'complete',session:await hooks.session(user!)});
+    return c.json({status:'complete',session:await hooks.session(user!,c)});
   });
 }

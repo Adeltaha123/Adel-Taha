@@ -6,7 +6,7 @@ The login screen shows **Continue with Google / Apple / Meta**. Each button turn
 
 1. The app asks the API to start a sign-in and opens the provider's page in the phone's browser.
 2. The provider sends the browser back to the API at `OAUTH_PUBLIC_ORIGIN/api/auth/oauth/callback/<provider>`. The API checks the result (PKCE and a signed ID token for Google and Apple; a code exchange plus a signed profile request for Meta) and requires a verified email.
-3. The API sends the browser back to the app (`mypa://auth` in a built app, `exp://…/--/auth` in Expo Go) with a one-time hand-off code. Only the app that started the sign-in can trade it for a session.
+3. The API sends the browser back to the app (`mypa://auth` in a built app, `exp://…/--/auth` in Expo Go; Expo Go only on a server started with `OAUTH_ALLOW_EXPO_GO=1`, as `npm run expo:dev` does, and only to a computer on the local network) with a one-time hand-off code. Only the app that started the sign-in can trade it for a session.
 
 A provider email that already belongs to a password account is never merged automatically: sign in with email, then link the provider from Account.
 

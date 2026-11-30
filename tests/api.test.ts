@@ -38,18 +38,34 @@ test('shared API authenticates, isolates accounts, delegates team tasks, and pre
     assert.equal((await sync(bob.token, [])).json<SyncResult>().records[0]!.data!.assigneeId, bob.user.id);
     response = await sync(alice.token, [{ id:record.id, expectedVersion:0, data:record }]);
     assert.deepEqual(response.json<SyncResult>().conflicts, []); // Lost-response retry.
-    assert.equal((await sync(alice.token, [{ id:'bad', expectedVersion:0, data:{ ...record, id:'bad', assigneeId:outsider.user.id } }])).statusCode, 400);
-    assert.equal((await sync(alice.token, [{ id:'settings', expectedVersion:0, data:{ id:'settings', kind:'settings', pinHash:'do-not-sync' } }])).statusCode, 400);
+    // A record the server cannot accept is reported and skipped; it never blocks the rest of the batch.
+    const note = { id:'note_ok', kind:'note', type:'note', text:'Kept' };
+    response = await sync(alice.token, [
+      { id:'bad', expectedVersion:0, data:{ ...record, id:'bad', assigneeId:outsider.user.id } },
+      { id:'settings', expectedVersion:0, data:{ id:'settings', kind:'settings', pinHash:'do-not-sync' } },
+      { id:'huge', expectedVersion:0, data:{ id:'huge', kind:'note', type:'note', text:'x'.repeat(99_990), extra:'y'.repeat(50) } },
+      { id:'malformed', expectedVersion:0, data:{ id:'malformed', kind:'task', title:'', done:'yes' } },
+      { id:note.id, expectedVersion:0, data:note },
+    ]);
+    assert.equal(response.statusCode, 200, response.body);
+    const result = response.json<SyncResult>();
+    assert.deepEqual(result.invalid!.map(i => i.id), ['bad', 'settings', 'huge', 'malformed']);
+    assert.match(result.invalid!.find(i => i.id === 'bad')!.error, /workspace member/);
+    assert.match(result.invalid!.find(i => i.id === 'huge')!.error, /too large/);
+    assert.ok(result.invalid!.every(i => !/do-not-sync/.test(i.error)));
+    assert.deepEqual(result.records.map(r => r.id).sort(), [note.id, record.id]);
+    assert.deepEqual(result.conflicts, []);
+    assert.equal((await sync(alice.token, [{ id:'bad id!', expectedVersion:0, data:null }])).statusCode, 400); // Malformed requests still fail.
     await sync(bob.token, [{ id:record.id, expectedVersion:1, data:{ ...record, title:'Bob edit' } }]);
     response = await sync(alice.token, [{ id:record.id, expectedVersion:1, data:{ ...record, title:'Alice edit' } }]);
     assert.deepEqual(response.json<SyncResult>().conflicts, [record.id]);
-    assert.equal(response.json<SyncResult>().records[0]!.data!.title, 'Bob edit');
+    assert.equal(response.json<SyncResult>().records.find(r => r.id === record.id)!.data!.title, 'Bob edit');
     response = await sync(alice.token, [{ id:record.id, expectedVersion:2, data:{ ...record, title:'Resolved edit' } }]);
     assert.deepEqual(response.json<SyncResult>().conflicts, []);
     await sync(bob.token, [{ id:record.id, expectedVersion:3, data:null }]);
     response = await sync(alice.token, [{ id:record.id, expectedVersion:3, data:{ ...record, title:'Stale resurrection' } }]);
     assert.deepEqual(response.json<SyncResult>().conflicts, [record.id]);
-    assert.equal(response.json<SyncResult>().records[0]!.deleted, true);
+    assert.equal(response.json<SyncResult>().records.find(r => r.id === record.id)!.deleted, true);
     assert.equal((await api.inject({ method:'POST', url:'/api/auth/login', payload:{ email:alice.user.email, password:'wrong-password' } })).statusCode, 401);
     const login = await api.inject({ method:'POST', url:'/api/auth/login', payload:{ email:alice.user.email, password:'correct-horse-123' } });
     assert.equal(login.statusCode, 200);

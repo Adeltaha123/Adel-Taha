@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { ScrollView, Share, View, Text, Pressable } from 'react-native';
 import type { Task } from '../../../shared/domain';
 import { boardQuadrant, dayKey, focusRemaining, taskSummary } from '../../../shared/productivity';
-import { setFocus, useStore, reportError } from '../data/store';
+import { reminderItems, setFocus, useStore, reportError } from '../data/store';
+import { briefingFor } from '../../../shared/briefing';
+import { isReviewDay, weeklyReview } from '../../../shared/review';
 import { Button, Card, Eyebrow, Icon, Label, styles, useText, useTheme } from '../app/ui';
 import { InstallCard } from './Install';
 const FOCUS = 25*60;
@@ -15,6 +17,10 @@ export function Overview({ onAssistant, onVoice }: { onAssistant:()=>void; onVoi
   const progress = summary.total ? summary.completed/summary.total : 0;
   const stats = [[t('Open','مفتوحة'),summary.open],[t('Due today','اليوم'),summary.today],[t('Overdue','متأخرة'),summary.overdue],[t('Completed','منجزة'),summary.completed]] as const;
   const next = tasks.filter(x => !x.done).sort((a,b) => boardQuadrant(a)-boardQuadrant(b) || (a.due || '9999').localeCompare(b.due || '9999')).slice(0,5);
+  // Every workspace's tasks for this account, like the briefing notification.
+  const mineEverywhere = reminderItems().map(item => item.task);
+  const brief = briefingFor(mineEverywhere,dayKey(),state.language,state.session?.user.name ?? '');
+  const review = weeklyReview(mineEverywhere,dayKey(),state.language), [week,setWeek] = useState<boolean|null>(null), showWeek = week ?? isReviewDay(dayKey());
   const date = new Date().toLocaleDateString(state.language === 'ar' ? 'ar-EG' : 'en-GB',{ weekday:'long',day:'numeric',month:'long' });
   const quick = (icon:'mic'|'assistant',title:string,label:string,onPress:()=>void,primary:boolean) => <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ flex:1,gap:10,padding:16,borderRadius:20,backgroundColor:primary ? c.accent : c.surface,borderWidth:primary ? 0 : 1,borderColor:c.line,opacity:pressed ? 0.85 : 1 })}>
     <View style={{ width:40,height:40,borderRadius:20,alignItems:'center',justifyContent:'center',backgroundColor:primary ? 'rgba(255,255,255,0.18)' : c.accentSoft }}><Icon name={icon} size={20} color={primary ? c.onAccent : c.accent} width={2}/></View>
@@ -22,6 +28,14 @@ export function Overview({ onAssistant, onVoice }: { onAssistant:()=>void; onVoi
   return <ScrollView contentContainerStyle={styles.content}>
     {!hideInstall && <InstallCard onDismiss={() => setHideInstall(true)}/>}
     <View style={{ gap:4 }}><Eyebrow>{date}</Eyebrow><Label big>{greeting}</Label><Label>{t('Make room for what matters','وقت لما يهمك')}</Label></View>
+    {/* The morning briefing, also here for the website (no notifications) and for anyone who opens the app later. */}
+    <Card><Eyebrow>{t('YOUR DAY','يومك')}</Eyebrow>
+      <View accessibilityLabel={t('Your day','يومك')} style={{ gap:6 }}>{brief.lines.map(line => <Label key={line}>{line}</Label>)}</View>
+      {brief.today + brief.overdue > 0 && <Button title={state.assistantName ? t(`Plan my day with ${state.assistantName}`,`خطّط يومي مع ${state.assistantName}`) : t('Plan my day with the assistant','خطّط يومي مع المساعد')} icon="assistant" secondary onPress={onAssistant}/>}</Card>
+    {/* The weekly review (shared/review.ts): open on Sundays, a tap away the rest of the week. */}
+    {state.briefing.review && <Card><Pressable accessibilityRole="button" accessibilityState={{ expanded:showWeek }} onPress={() => setWeek(!showWeek)} style={[styles.row,{ justifyContent:'space-between' }]}>
+        <Eyebrow>{t('YOUR WEEK','أسبوعك')}</Eyebrow><Text style={{ color:c.accent,fontWeight:'700' }}>{showWeek ? t('Hide','إخفاء') : t('Show','عرض')}</Text></Pressable>
+      {showWeek && <View accessibilityLabel={t('Your week','أسبوعك')} style={{ gap:6 }}>{review.lines.map(line => <Label key={line}>{line}</Label>)}</View>}</Card>}
     <View style={{ backgroundColor:c.hero,borderRadius:24,padding:20,gap:14 }}>
       <View style={[styles.row,{ justifyContent:'space-between' }]}><Eyebrow color={c.gold}>{t("TODAY'S PROGRESS",'تقدّم اليوم')}</Eyebrow><Text style={{ color:c.heroInk,fontWeight:'700',fontSize:15 }}>{Math.round(progress*100)}%</Text></View>
       <View style={{ height:8,borderRadius:4,backgroundColor:'rgba(255,255,255,0.12)',overflow:'hidden' }}><View style={{ width:`${progress*100}%`,height:8,borderRadius:4,backgroundColor:c.gold }}/></View>

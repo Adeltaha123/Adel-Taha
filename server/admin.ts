@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Db } from './db.js';
 import { body, HttpError } from './http.js';
 import { hashPassword } from './passwords.js';
-import { getSettings, listPlans, planOf, saveSettings, setPlan } from './plans.js';
+import { getSettings, listPlans, planFrom, saveSettings, setPlan } from './plans.js';
 import { aiCost, monthKey, type AdminOverview, type AdminUser, type AiTotals, type Plan, type Promo } from '../shared/plans.js';
 import type { User } from '../shared/api.js';
 
@@ -19,7 +19,7 @@ const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 const pricingSchema = z.object({ chatInputPerM:z.number().min(0).max(10000), chatOutputPerM:z.number().min(0).max(10000), transcribeInputPerM:z.number().min(0).max(10000), transcribeOutputPerM:z.number().min(0).max(10000), transcribePerMinute:z.number().min(0).max(100) });
 const settingsSchema = z.object({ freeAiPerMonth:z.number().int().min(0).max(10000), personalPrice:z.number().int().min(0).max(1_000_000), teamPrice:z.number().int().min(0).max(1_000_000), contact:z.string().trim().max(200), pricing:pricingSchema });
 
-export function registerAdmin(app: Hono, db: Db, hooks: { userFor: (c: Context) => Promise<User>; limit: (name: string, max: number) => MiddlewareHandler }) {
+export function registerAdmin(app: Hono, db: Db, hooks: { userFor: (c: Context) => Promise<User>; limit: (name: string, max: number, per?: 'address' | 'session') => MiddlewareHandler }) {
   /** Returns the acting super admin, or null when the request used ADMIN_TOKEN. Anyone else gets a plain 404. */
   async function admin(c: Context): Promise<User | null> {
     const token = c.req.header('authorization')?.replace(/^Bearer /, '') ?? '', expected = process.env.ADMIN_TOKEN ?? '';
@@ -28,7 +28,7 @@ export function registerAdmin(app: Hono, db: Db, hooks: { userFor: (c: Context) 
     if (!user || !(await db.get<{ is_admin: number }>('SELECT is_admin FROM users WHERE id=?', user.id))?.is_admin) throw new HttpError(404, 'Not found.');
     return user;
   }
-  app.use('/api/admin/*', hooks.limit('admin', 120));
+  app.use('/api/admin/*', hooks.limit('admin', 120, 'session'));
 
   /** This month's AI totals per user: requests from the monthly counter, tokens and cost from the request log. */
   async function aiByUser(month: string) {
@@ -46,9 +46,10 @@ export function registerAdmin(app: Hono, db: Db, hooks: { userFor: (c: Context) 
   app.get('/api/admin/overview', async c => {
     await admin(c);
     const month = monthSchema.parse(c.req.query('month') ?? monthKey()), [from] = monthRange(month), now = Date.now();
-    const users = await db.all<{ id: string; created: number | null; last_seen: number | null; disabled: number; promo_code: string | null }>('SELECT id,created,last_seen,disabled,promo_code FROM users');
+    // Plans come from the same query (one query per account would pass D1's limit per request at a few dozen accounts).
+    const users = await db.all<{ id: string; created: number | null; last_seen: number | null; disabled: number; promo_code: string | null; plan: Plan; plan_until: number | null }>('SELECT id,created,last_seen,disabled,promo_code,plan,plan_until FROM users');
     const plans: Record<Plan, number> = { free:0, personal:0, team:0 };
-    for (const user of users) { const p = await planOf(db, user.id, now); plans[p.active ? p.plan : 'free']++; }
+    for (const user of users) { const p = planFrom(user, now); plans[p.active ? p.plan : 'free']++; }
     const ai = emptyTotals();
     for (const t of (await aiByUser(month)).values()) { ai.requests += t.requests; ai.inputTokens += t.inputTokens; ai.outputTokens += t.outputTokens; ai.audioSeconds += t.audioSeconds; ai.cost += t.cost; }
     const overview: AdminOverview = { month, users:users.length, activeLast30Days:users.filter(u => u.last_seen && now - u.last_seen < 30 * 86400_000).length,
@@ -59,14 +60,14 @@ export function registerAdmin(app: Hono, db: Db, hooks: { userFor: (c: Context) 
   app.get('/api/admin/users', async c => {
     await admin(c);
     const month = monthSchema.parse(c.req.query('month') ?? monthKey()), q = (c.req.query('q') ?? '').trim().toLowerCase().slice(0, 100), now = Date.now();
-    const rows = await db.all<{ id: string; email: string; name: string; created: number | null; last_seen: number | null; disabled: number; is_admin: number; promo_code: string | null; workspaces: number; records: number }>(
-      `SELECT u.id,u.email,u.name,u.created,u.last_seen,u.disabled,u.is_admin,u.promo_code,
+    const rows = await db.all<{ id: string; email: string; name: string; created: number | null; last_seen: number | null; disabled: number; is_admin: number; promo_code: string | null; plan: Plan; plan_until: number | null; workspaces: number; records: number }>(
+      `SELECT u.id,u.email,u.name,u.created,u.last_seen,u.disabled,u.is_admin,u.promo_code,u.plan,u.plan_until,
         (SELECT COUNT(*) FROM members m WHERE m.user_id=u.id) AS workspaces,
         (SELECT COUNT(*) FROM records r JOIN workspaces w ON w.id=r.workspace_id WHERE w.owner_id=u.id AND r.deleted=0) AS records
        FROM users u ${q ? 'WHERE lower(u.email) LIKE ? OR lower(u.name) LIKE ?' : ''} ORDER BY COALESCE(u.last_seen,0) DESC, u.email`, ...(q ? [`%${q}%`, `%${q}%`] : []));
     const ai = await aiByUser(month);
-    const users: AdminUser[] = await Promise.all(rows.map(async r => ({ id:r.id, email:r.email, name:r.name, created:r.created, lastSeen:r.last_seen, disabled:Boolean(r.disabled), isAdmin:Boolean(r.is_admin),
-      ...await planOf(db, r.id, now), promoCode:r.promo_code, workspaces:r.workspaces, records:r.records, ai:ai.get(r.id) ?? emptyTotals() })));
+    const users: AdminUser[] = rows.map(r => ({ id:r.id, email:r.email, name:r.name, created:r.created, lastSeen:r.last_seen, disabled:Boolean(r.disabled), isAdmin:Boolean(r.is_admin),
+      ...planFrom(r, now), promoCode:r.promo_code, workspaces:r.workspaces, records:r.records, ai:ai.get(r.id) ?? emptyTotals() }));
     return c.json(users);
   });
 
@@ -82,10 +83,12 @@ export function registerAdmin(app: Hono, db: Db, hooks: { userFor: (c: Context) 
     // A super admin cannot lock themselves out by mistake.
     if (actor?.id === id && (input.disabled || input.isAdmin === false)) throw new HttpError(400, 'You cannot disable or demote your own account.');
     if (input.plan) await setPlan(db, target.email, input.plan, input.months);
-    if (input.disabled !== undefined) await db.batch([['UPDATE users SET disabled=? WHERE id=?', Number(input.disabled), id], ...(input.disabled ? [['DELETE FROM sessions WHERE user_id=?', id] as [string, string]] : [])]);
+    // Disabling signs the account out; enabling it again also lifts a sign-in lock from wrong passwords.
+    if (input.disabled !== undefined) await db.batch([['UPDATE users SET disabled=? WHERE id=?', Number(input.disabled), id], input.disabled ? ['DELETE FROM sessions WHERE user_id=?', id] : ['DELETE FROM login_failures WHERE email=?', target.email]]);
     if (input.isAdmin !== undefined) await db.run('UPDATE users SET is_admin=? WHERE id=?', Number(input.isAdmin), id);
-    // A new password signs the account out everywhere; the old password cannot be read, only replaced.
-    if (input.password) await db.batch([['UPDATE users SET password=? WHERE id=?', await hashPassword(input.password), id], ['DELETE FROM sessions WHERE user_id=?', id]]);
+    // A new password signs the account out everywhere and lifts a sign-in lock from wrong passwords, so the owner can
+    // use it at once; the old password cannot be read, only replaced.
+    if (input.password) await db.batch([['UPDATE users SET password=? WHERE id=?', await hashPassword(input.password), id], ['DELETE FROM sessions WHERE user_id=?', id], ['DELETE FROM login_failures WHERE email=?', target.email]]);
     if (input.resetAi) await db.run('DELETE FROM ai_usage WHERE user_id=? AND month=?', id, monthKey());
     if (input.clearPromo) await db.run('UPDATE users SET promo_code=NULL WHERE id=?', id);
     return c.json({ ok:true });

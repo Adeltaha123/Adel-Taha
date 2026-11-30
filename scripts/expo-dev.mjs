@@ -8,11 +8,18 @@ import { resolve } from 'node:path';
 
 // Load .env here rather than with --env-file, which would let its API_HOST=127.0.0.1 win.
 if (existsSync('.env')) process.loadEnvFile('.env');
+// Development uses the local API started here, never the live server: mobile/.env may point at production so
+// Expo Go can be used for real (npm run expo:start), and testing must not change real accounts and data.
+// `npm run expo:dev -- --live` keeps mobile/.env's address instead, on purpose.
+const live = process.argv.includes('--live');
+const expoArgs = process.argv.slice(2).filter(arg => arg !== '--live');
 const port = process.env.API_PORT || '3001';
 const metroPort = process.argv.includes('--port') ? process.argv[process.argv.indexOf('--port') + 1] : '8081';
 const lan = Object.values(networkInterfaces()).flat().find(net => net && net.family === 'IPv4' && !net.internal)?.address;
 
 console.log(`\nMy PA API: http://${lan ?? 'YOUR-PC-IP'}:${port}  (open /api/health on the phone to test the connection)`);
+if (live) console.log('\n*** --live: the app uses the address in mobile/.env. If that is the live server, everything you do changes REAL accounts and data. ***\n');
+else console.log('The app uses this local API and its database (data/my-pa.sqlite), not the live server. Add -- --live to use mobile/.env instead.');
 if (!process.env.OPENAI_API_KEY?.trim()) console.log('Voice and AI chat are off: add OPENAI_API_KEY to the .env file in the project root, then restart.');
 
 // Expo prints no QR code when its output is not a terminal, so write one for the current address.
@@ -31,8 +38,10 @@ if (lan) {
 
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const children = [
-  spawn(process.execPath, ['--import', 'tsx', '--watch', 'server/index.ts'], { stdio:'inherit', env:{ ...process.env, API_HOST:'0.0.0.0', API_PORT:port } }),
-  spawn(npm, ['--prefix', 'mobile', 'start', '--', ...process.argv.slice(2)], { stdio:'inherit', env:process.env, shell:process.platform === 'win32' }),
+  // Expo Go may receive Google/Apple sign-in results from this local API (only on the local network; see oauth.ts).
+  spawn(process.execPath, ['--import', 'tsx', '--watch', 'server/index.ts'], { stdio:'inherit', env:{ ...process.env, API_HOST:'0.0.0.0', API_PORT:port, OAUTH_ALLOW_EXPO_GO:'1' } }),
+  // A variable set here wins over mobile/.env (Expo never overrides existing environment variables).
+  spawn(npm, ['--prefix', 'mobile', 'start', '--', ...expoArgs], { stdio:'inherit', env:live ? process.env : { ...process.env, EXPO_PUBLIC_API_URL:'auto' }, shell:process.platform === 'win32' }),
 ];
 let closing = false;
 // On Windows kill() stops only the npm shell, leaving Metro holding its port; end the whole tree.

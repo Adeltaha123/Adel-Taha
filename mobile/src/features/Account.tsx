@@ -8,9 +8,14 @@ import { SocialSignIn } from './SocialSignIn';
 import { Admin } from './Admin';
 import { InstallCard } from './Install';
 import { AssistantNameField } from './AssistantName';
-import { setAssistantName } from '../data/store';
+import { setAssistantName, setBriefing } from '../data/store';
 import { cleanAssistantName } from '../../../shared/assistant';
 import { changePin, lockNow, setPhoneUnlock, useLock } from '../platform/lock';
+import { pushPlatform } from '../platform/push';
+import { RecoveryCard } from './Recovery';
+import { DeleteAccount } from './DeleteAccount';
+import { BackupCard } from './Backup';
+import { disablePush, enablePush, refreshPush, sendTestPush } from '../services/push';
 type Run = (fn:()=>Promise<unknown>) => void;
 type T = ReturnType<typeof useText>;
 const roleName = (role:Role, t:T) => role === 'owner' ? t('Owner','المالك') : role === 'admin' ? t('Admin','مشرف') : role === 'member' ? t('Member','عضو') : t('Viewer','مشاهد');
@@ -33,6 +38,8 @@ export function Account() {
       <Field label={t('Password (10+ characters)','كلمة المرور (١٠ أحرف على الأقل)')} value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none"/>
       <Button title={register ? t('Create account','إنشاء حساب') : t('Sign in','دخول')} disabled={busy || !email || password.length < 10 || (register && !name.trim())} onPress={() => run(async () => { await authenticate(register ? 'register' : 'login',email.trim(),password,name.trim(),register ? assistant : ''); setPassword(''); })}/>
       <Button title={register ? t('Use existing account','لدي حساب') : t('Register instead','إنشاء حساب جديد')} secondary onPress={() => setRegister(!register)}/></Card>
+    <BriefingCard/>
+    <BackupCard/>
     <Security/></ScrollView>;
   const pending = pendingGuestRecords();
   return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -49,8 +56,14 @@ export function Account() {
     <Card><Label big>{t('Your assistant','مساعدك')}</Label><AssistantNameField value={assistant} onChange={setAssistant}/><Button title={t('Save name','حفظ الاسم')} disabled={!cleanAssistantName(assistant) || cleanAssistantName(assistant) === s.assistantName} onPress={() => setAssistantName(assistant)}/></Card>
     <Card><Label big>{t('Sign-in methods','طرق تسجيل الدخول')}</Label><Label>{t('Link Google, Apple or Meta to sign in to this account with one tap.','اربط Google أو Apple أو Meta لتدخل إلى هذا الحساب بلمسة واحدة.')}</Label><SocialSignIn link onLinked={p => setLinked(p)}/>{!!linked && <Notice>{t('Linked. You can now sign in with it.','تم الربط. يمكنك الدخول به الآن.')}</Notice>}</Card>
     <InstallCard/>
+    <PushCard/>
+    <BriefingCard/>
+    <RecoveryCard/>
+    <BackupCard/>
     <Security/>
-    <Button title={t('Sign out','خروج')} disabled={busy} secondary onPress={() => run(signOut)}/>
+    {/* This device stops getting the account's notifications once signed out. */}
+    <Button title={t('Sign out','خروج')} disabled={busy} secondary onPress={() => run(async () => { await disablePush().catch(() => {}); await signOut(); })}/>
+    <DeleteAccount/>
   </ScrollView>;
 }
 
@@ -118,6 +131,37 @@ function NewTeam({ busy, run }:{ busy:boolean; run:Run }) {
     <Field label={t('Join with invitation code','انضم برمز دعوة')} value={code} onChangeText={setCode} autoCapitalize="none"/><Button title={t('Join team','انضم للفريق')} disabled={busy || !code.trim()} secondary onPress={() => run(async () => { const result = await api<{workspaceId:string}>('/invitations/join',{ code:code.trim() }); await refresh(); await selectWorkspace(result.workspaceId); setCode(''); })}/></Card>;
 }
 
+/** Push notifications for this device (services/push.ts). */
+function PushCard() {
+  const s = useStore(), t = useText(), [busy,setBusy] = useState(false), [note,setNote] = useState(''), [error,setError] = useState('');
+  useEffect(() => { void refreshPush(s.language,!!s.session); },[s.language]);
+  const act = (fn:() => Promise<unknown>) => { setBusy(true); setNote(''); setError(''); void fn().catch(e => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false)); };
+  const state = s.push;
+  return <Card><Label big>{t('Push notifications','الإشعارات')}</Label>
+    <Label>{t('Get told right away, even with the app closed: tasks assigned to you, tasks you assigned being done, new team members, and your morning briefing written by the assistant.','توصلك فوراً حتى والتطبيق مقفول: المهام اللي اتسندت لك، والمهام اللي أسندتها لما تخلص، والأعضاء الجداد في فريقك، وملخص الصبح من المساعد.')}</Label>
+    {state === 'unsupported' && <Notice>{pushPlatform === 'web'
+      ? t('This browser cannot receive push notifications. On iPhone, first add My PA to the Home Screen (Share → Add to Home Screen) and open it from there.','المتصفح ده مش بيستقبل إشعارات. على الآيفون، ضيف My PA للشاشة الرئيسية الأول (مشاركة ← إضافة إلى الشاشة الرئيسية) وافتحه من هناك.')
+      : t('Push notifications come to the phone app in a coming update. Your reminders and morning briefing still arrive on this phone.','الإشعارات هتوصل لتطبيق الموبايل في تحديث جاي. التذكيرات وملخص الصبح لسه بيوصلوا على الموبايل ده.')}</Notice>}
+    {state === 'denied' && <Notice tone="error">{t('Notifications are blocked for My PA in this browser or phone\'s settings. Allow them there, then come back.','الإشعارات مقفولة لـ My PA من إعدادات المتصفح أو الموبايل. افتحها من هناك وارجع.')}</Notice>}
+    {state === 'off' && <Button title={t('Turn on push notifications','تشغيل الإشعارات')} icon="bell" disabled={busy} onPress={() => act(async () => { const next = await enablePush(s.language); if (next === 'denied') setError(t('Permission was not given.','الإذن ما اتداش.')); })}/>}
+    {state === 'on' && <>
+      <Notice>{t('Push notifications are on for this device.','الإشعارات شغالة على الجهاز ده.')}</Notice>
+      <Button title={t('Send a test notification','ابعت إشعار تجربة')} secondary disabled={busy} onPress={() => act(async () => { const r = await sendTestPush(); setNote(r.sent ? t('Sent. It should appear in a moment.','اتبعت. هيظهر خلال لحظات.') : t('Could not reach this device. Try turning push off and on again.','ماقدرناش نوصل للجهاز ده. جرّب تقفل الإشعارات وتشغلها تاني.')); })}/>
+      <Button title={t('Turn off push notifications','إيقاف الإشعارات')} secondary disabled={busy} onPress={() => act(disablePush)}/></>}
+    {!!note && <Label>{note}</Label>}{!!error && <Notice tone="error">{error}</Notice>}</Card>;
+}
+/** The morning briefing: on or off, and when (shared/briefing.ts). */
+function BriefingCard() {
+  const s = useStore(), t = useText(), b = s.briefing;
+  return <Card><Label big>{t('Morning briefing','ملخص الصبح')}</Label>
+    <Label>{t('Each morning, a short summary of your day: how many tasks, what comes first, what matters most, and what is overdue.','كل صبح، ملخص قصير ليومك: عندك كام مهمة، وأولها إيه، والأهم، والمتأخر.')}</Label>
+    <Button title={b.on ? t('Turn off morning briefing','إيقاف ملخص الصبح') : t('Turn on morning briefing','تشغيل ملخص الصبح')} secondary={b.on} onPress={() => setBriefing({ ...b,on:!b.on })}/>
+    <Label>{t('Weekly review: every Sunday at the same time, what you got done last week, what slipped, and what the week ahead holds.','مراجعة الأسبوع: كل حد في نفس الميعاد، اللي خلّصته الأسبوع اللي فات، واللي اتأخر، واللي مستنيك الأسبوع الجاي.')}</Label>
+    <Button title={b.review ? t('Turn off weekly review','إيقاف مراجعة الأسبوع') : t('Turn on weekly review','تشغيل مراجعة الأسبوع')} secondary={b.review} onPress={() => setBriefing({ ...b,review:!b.review })}/>
+    {(b.on || b.review) && <><Label>{t('Send it at','ابعته الساعة')}</Label>
+      <View style={styles.row}>{['06:00','07:00','08:00','09:00','10:00'].map(time => <Chip key={time} title={time} active={b.time === time} onPress={() => setBriefing({ ...b,time })}/>)}</View></>}
+    <Label small>{t('On phones it arrives as a notification once task reminders are allowed; it is also on the Today screen.','على الموبايل بيوصل كإشعار لما تسمح بتذكيرات المهام، وكمان بيظهر في شاشة اليوم.')}</Label></Card>;
+}
 function Security() {
   const lock = useLock(), t = useText(), [failed,setFailed] = useState(false);
   const toggle = async () => { setFailed(false); if (!await setPhoneUnlock(!lock.phoneUnlock,t('Turn on unlock like your phone','فعّل الفتح مثل هاتفك'),t('Cancel','إلغاء'))) setFailed(true); };

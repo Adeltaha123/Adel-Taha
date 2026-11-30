@@ -14,18 +14,18 @@ npm run api:build
 npm run api:start
 ```
 
-Configure API_HOST, API_PORT, API_DB, and API_ORIGINS through .env or environment variables. API_ORIGINS is comma-separated and must include the website origin (`https://adeltaha123.github.io`); phone apps do not send an origin. The health endpoint is /api/health. Under Node, run one instance with persistent local disk and use SQLite-aware backups.
+Configure API_HOST, API_PORT, API_DB, and API_ORIGINS through .env or environment variables. API_ORIGINS is comma-separated and lists websites on *other* addresses allowed to call the API (for local development, `http://localhost:8081`); a website served from the API's own address needs no entry, and phone apps do not send an origin. The health endpoint is /api/health. Google/Apple sign-in may hand its result to Expo Go only with `OAUTH_ALLOW_EXPO_GO=1` (set automatically by `npm run expo:dev`), and then only to computers on the local network. Under Node, run one instance with persistent local disk and use SQLite-aware backups. Rate limits use the connection's own address; if the API sits behind your own reverse proxy (nginx, Caddy), set `TRUST_PROXY=1` so they use the address the proxy adds to `X-Forwarded-For`. Never set it without a proxy: anyone could then send a made-up address with each request and get past every limit.
 
 ## Website
 
-The Publish web app workflow builds the Expo app for the browser and deploys it to GitHub Pages on every push to main (or manually from Actions). In the repository's Settings → Pages, Source must be GitHub Actions.
+The website is the Expo app built for the browser, served by the same Cloudflare Worker as the API, from one address (<https://mypa-api.mohamed-tamer.workers.dev>). `npm run deploy` builds it into `mobile/dist` with the API address built in and uploads both; see [CLOUDFLARE.md](CLOUDFLARE.md). Because site and API share an address, the website keeps its sign-in in an HttpOnly cookie, and `mobile/public/_headers` gives it a strict Content-Security-Policy (which only allows connections to that same address).
 
-The website finds its API by reading `server.json` from the `server-address` branch, set with `npm run server:address -- https://…` (it checks /api/health before saving). Moving the API therefore needs no new website build. If the repository variable `EXPO_PUBLIC_API_URL` is set, that fixed address is built in instead.
+The old GitHub Pages address (`deploy/github-pages/index.html`) only forwards to the new one, carrying the device's offline items. `npm run server:address` and the `server-address` branch belong to an earlier setup where the website looked its API up; the published site no longer does.
 
-To build the site locally: `npm run web:build` (output in mobile/dist).
+To build the site locally: `npm run web:build` (output in mobile/dist). The browser tests build their own copy in `mobile/dist-test`, so they never replace the folder that is deployed.
 
 ## Phones
 
-Set `EXPO_PUBLIC_API_URL` in mobile/.env to the public API origin (currently `https://mypa-api.mohamed-tamer.workers.dev`) and restart Expo. A phone's localhost refers to the phone, not the PC. Store builds need an Expo/EAS build with your Apple and Google developer accounts.
+Set `EXPO_PUBLIC_API_URL` in mobile/.env to the public API origin (currently `https://mypa-api.mohamed-tamer.workers.dev`) and restart Expo with `npm run expo:start` (or `npm run expo:dev -- --live`; plain `expo:dev` always uses the local API so testing never changes live data). A phone's localhost refers to the phone, not the PC. Store builds need an Expo/EAS build with your Apple and Google developer accounts.
 
 Before public release, complete account recovery/deletion, privacy disclosures, and device tests. Email services, store accounts, and signing credentials are not provisioned.

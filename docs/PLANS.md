@@ -8,11 +8,11 @@ Plans, prices, limits, and role rules are defined once in `shared/plans.ts`. The
 |---|---|---|
 | Free | 0 | Tasks, notes, habits, reminders, the app lock, and sync. 60 AI and voice requests per calendar month (UTC), changeable in the super admin panel. Super admins have no limit. |
 | Personal | 149 EGP / month | Everything in Free with unlimited AI chat and voice transcription. |
-| Team | 499 EGP / month | Personal, plus creating teams of up to 10 members (including the owner) with roles and task assignment. Every member of a team whose owner has an active Team plan has unlimited AI. |
+| Team | 499 EGP / month | Personal, plus teams with roles and task assignment for up to 10 people in total, the owner included. The owner may split them into several teams (each team holds at most 10); someone in two of the owner's teams counts once. Every member of a team whose owner has an active Team plan has unlimited AI. |
 
-An AI or voice request counts only when it succeeds. When a free account reaches its limit, the API answers `402` with `code: "ai_limit"` and the app explains how to upgrade.
+An AI or voice request is taken from the allowance just before it is sent to OpenAI, in one step, so requests sent at the same moment cannot go past the limit together. It is given back when OpenAI never handled it (unreachable, busy, or a request the API rejected first). Once OpenAI may have done the work, it counts even if the answer cannot be used (cut off, unreadable, not understood, no speech found, or the 45-second limit ran out), because OpenAI charges for it. Requests made while AI was unlimited (a paid plan, a paid team, super admin) are counted for the admin's totals but never against the free allowance, so a plan that ends mid-month leaves the full free allowance. When a free account reaches its limit, the API answers `402` with `code: "ai_limit"` and the app explains how to upgrade.
 
-Creating a team and inviting people need an active Team plan for the team's owner. If that plan lapses, the team and its tasks keep working, but no one new can be invited and members lose the plan's unlimited AI. Teams created before plans existed keep working the same way.
+Creating a team and inviting or joining people need an active Team plan for the team's owner. A join that would make the plan cover more than 10 people is refused with `code: "plan_seats"`; the invitation stays usable for when someone leaves. If the plan lapses, the team and its tasks keep working, but no one new can join and members lose the plan's unlimited AI. Teams created before plans existed keep working the same way; existing members are never removed by these limits.
 
 ## Activating a subscription
 

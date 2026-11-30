@@ -17,6 +17,12 @@ test('shared sync preserves in-flight edits, conflicts, tombstones and local aud
   assert.deepEqual(mutationsFor({ a:before.a },baseline,[]),[]);
   assert.deepEqual(mutationsFor({},baseline,[]),[{ id:'a',expectedVersion:1,data:null }]);
   assert.deepEqual(mutationsFor({},baseline,['a']),[]);
+  // A record the server refused (sync passes its id in the skip list) keeps the device's version, not the older
+  // server copy, and is offered again on the next sync.
+  const edited = { a:{ ...before.a,title:'x'.repeat(600) } };
+  const kept = mergeRecords(edited,edited,[{ id:'a',version:1,deleted:false,data:before.a }],['a']);
+  assert.equal(kept.a!.title,edited.a.title);
+  assert.deepEqual(mutationsFor(kept,baseline,[]).map(m => m.id),['a']);
 });
 test('dates, dashboard counts, and focus timer handle boundary cases', () => {
   assert.equal(validDay('2028-02-29'),true); assert.equal(validDay('2026-02-29'),false);
@@ -36,6 +42,9 @@ test('concurrent registrations return a clear conflict, and invalid calendar dat
     const headers = { authorization:`Bearer ${token}` };
     const workspace = (await api.inject({ url:'/api/workspaces',headers })).json()[0];
     const result = await api.inject({ method:'POST',url:`/api/workspaces/${workspace.id}/sync`,headers,payload:{ mutations:[{ id:'bad_date',expectedVersion:0,data:{ id:'bad_date',kind:'task',title:'Invalid',due:'2026-02-31' } }] } });
-    assert.equal(result.statusCode,400);
+    assert.equal(result.statusCode,200);
+    assert.deepEqual(result.json().invalid.map((i:{ id:string }) => i.id),['bad_date']);
+    assert.match(result.json().invalid[0].error,/real date/);
+    assert.deepEqual(result.json().records,[]);
   } finally { await api.close(); }
 });

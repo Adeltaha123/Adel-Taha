@@ -2,6 +2,7 @@ node_modules/
 .expo/
 dist/
 mobile/dist-android/
+mobile/dist-test/
 mobile/dist-ios/
 .npm-cache/
 .env
@@ -24,6 +25,9 @@ mobile/ios/
 *.p8
 *.p12
 *.mobileprovision
+# Firebase (Android push): the app's config file and the service account key uploaded to EAS.
+mobile/google-services.json
+*firebase-adminsdk*.json
 .dev.vars
 .wrangler/
 build-worker/

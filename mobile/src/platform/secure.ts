@@ -6,4 +6,5 @@ export const setSecret = (key:string, value:string) => SecureStore.setItemAsync(
 /** Native apps lock on every launch; only the browser keeps a short unlock across page reloads. */
 export function rememberUnlock() {}
 export const recentlyUnlocked = () => false;
+export function forgetUnlock() {}
 export const deleteSecret = (key:string) => SecureStore.deleteItemAsync(key);

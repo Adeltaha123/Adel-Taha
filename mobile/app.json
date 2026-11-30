@@ -23,12 +23,29 @@
     },
     "plugins": [
       "expo-notifications",
+      "expo-sharing",
+      "expo-document-picker",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "اسمح لـ My PA باختيار صور ترفقها بمهامك وملاحظاتك.",
+          "cameraPermission": "اسمح لـ My PA بالتقاط صورة ترفقها بمهمة أو ملاحظة.",
+          "microphonePermission": false
+        }
+      ],
       [
         "expo-audio",
         {
           "microphonePermission": "اسمح لـ My PA بتسجيل رسالتك الصوتية وتحويلها إلى نص.",
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "اسمح لـ My PA بتسجيل رسالتك الصوتية وتحويلها إلى نص.",
+          "speechRecognitionPermission": "اسمح لـ My PA بتحويل كلامك إلى نص مباشرة وأنت تتكلم."
         }
       ],
       "expo-status-bar",

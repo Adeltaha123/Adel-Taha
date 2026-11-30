@@ -3,38 +3,50 @@ import { AppState, Pressable, Text, View } from 'react-native';
 import type { Task } from '../../../shared/domain';
 import { checkInTime, scheduleKey, moveToTomorrow } from '../../../shared/checkins';
 import { boardQuadrant, dayKey } from '../../../shared/productivity';
-import { put,useStore } from '../data/store';
+import { complete,put,reminderItems,updateTaskIn,useStore } from '../data/store';
+import { completeTask } from '../../../shared/recurrence';
 import { enableReminders,onCheckInResponse,scheduleCheckIns,type CheckInAction,type CheckInResponse } from '../platform/notifications';
 import { Button,Icon,Label,useText,useTheme } from '../app/ui';
 const SNOOZE_MS=30*60_000;
-/** Applies a check-in answer to its task; the same choices appear on the notification and in the app. */
-function answer(task:Task,action:Exclude<CheckInAction,'open'>|'dismiss') {
-  if(action==='done') put({...task,done:true,doneAt:Date.now()});
-  else if(action==='snooze') put({...task,checkInAfter:Date.now()+SNOOZE_MS});
-  else if(action==='tomorrow') put(moveToTomorrow(task));
-  else put({...task,checkInDismissedFor:scheduleKey(task)});
+/** A task after a check-in answer (and, when a repeating task is done, its next occurrence); the same choices
+ * appear on the notification and in the app. */
+function answered(task:Task,action:Exclude<CheckInAction,'open'>|'dismiss'):Task[] {
+  if(action==='done'){ const {done,next}=completeTask(task); return next?[done,next]:[done]; }
+  if(action==='snooze') return [{...task,checkInAfter:Date.now()+SNOOZE_MS}];
+  if(action==='tomorrow') return [moveToTomorrow(task)];
+  return [{...task,checkInDismissedFor:scheduleKey(task)}];
 }
+const answer=(task:Task,action:Exclude<CheckInAction,'open'>|'dismiss')=>action==='done'?complete(task):put(answered(task,action)[0]!);
 export function CheckIns() {
   const s=useStore(),t=useText(),c=useTheme(),[now,setNow]=useState(Date.now()),[status,setStatus]=useState('');
   const tasks=Object.values(s.records).filter(r=>r.kind==='task') as unknown as Task[];
-  const latest=useRef({records:s.records,scope:s.scope});latest.current={records:s.records,scope:s.scope};
   const name=s.session?.user.name ?? '';
+  const ready=useRef(s.ready),latest=useRef(s.scope),languageRef=useRef(s.language),nameRef=useRef(name),briefingRef=useRef(s.briefing);
+  ready.current=s.ready;latest.current=s.scope;languageRef.current=s.language;nameRef.current=name;briefingRef.current=s.briefing;
   useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);const listener=AppState.addEventListener('change',v=>{if(v==='active')setNow(Date.now());});return()=>{clearInterval(timer);listener.remove();};},[]);
-  useEffect(()=>{void scheduleCheckIns(tasks,s.scope,s.language,name).catch(()=>setStatus(t('Could not schedule notifications. Check device permissions.','تعذّر جدولة التنبيهات. راجع أذونات الجهاز.')));},[s.records,s.scope,s.language,name]);
-  useEffect(()=>()=>{void scheduleCheckIns([],s.scope,s.language).catch(()=>{});},[]);
-  // Buttons pressed on a notification: apply them to the task if it still has the same schedule. A tap that launched
-  // the app can arrive before the signed-in workspace has loaded, so it waits until that workspace is current.
+  // Reminders cover every workspace of the account, not only the one on screen (see reminderItems).
+  // Morning briefings are scheduled in the same pass, from the same tasks (see notifications.ts). With push on, the
+  // server sends the AI-written briefing instead, so the phone does not send a second one.
+  const localBriefing=s.push==='on'?{...s.briefing,on:false}:s.briefing;
+  useEffect(()=>{void scheduleCheckIns(reminderItems(),s.language,name,localBriefing).catch(()=>setStatus(t('Could not schedule notifications. Check device permissions.','تعذّر جدولة التنبيهات. راجع أذونات الجهاز.')));},[s.records,s.scope,s.workspaces,s.session,s.language,name,s.briefing,s.push]);
+  useEffect(()=>()=>{void scheduleCheckIns([],s.language).catch(()=>{});},[]);
+  // Buttons pressed on a notification: apply them to the task, in whichever workspace it is, if it still has the same
+  // schedule. A tap that launched the app can arrive before saved data has loaded, so it waits until then.
   const pending=useRef<CheckInResponse[]>([]);
   function apply(){
-    pending.current=pending.current.filter(({action,scope,taskId,schedule})=>{
-      if(scope!==latest.current.scope) return true;
-      const task=latest.current.records[taskId] as unknown as Task|undefined;
-      if(action!=='open'&&task?.kind==='task'&&!task.done&&(action==='done'||scheduleKey(task)===schedule)) answer(task,action);
-      return false;
-    });
+    if(!ready.current) return;
+    let changedElsewhere=false;
+    for(const {action,scope,taskId,schedule} of pending.current.splice(0)) {
+      if(action==='open') continue;
+      const changed=updateTaskIn(scope,taskId,task=>!task.done&&(action==='done'||scheduleKey(task)===schedule)?answered(task,action):null);
+      if(changed&&scope!==latest.current) changedElsewhere=true;
+    }
+    // A task in the workspace on screen reschedules through the effect above; one in another workspace does not
+    // change what is on screen, so its new reminders (none after Done, one after a snooze) are scheduled here.
+    if(changedElsewhere) void scheduleCheckIns(reminderItems(),languageRef.current,nameRef.current,briefingRef.current).catch(()=>{});
   }
   useEffect(()=>onCheckInResponse(response=>{pending.current.push(response);apply();}),[]);
-  useEffect(apply,[s.scope,s.records]);
+  useEffect(apply,[s.ready]);
   // Tasks whose time has come, earliest first; one compact strip at a time, the next appears after an answer.
   const waiting=tasks.map(task=>({task,at:checkInTime(task)})).filter((v):v is {task:Task;at:number}=>v.at!==null&&v.at<=now).sort((a,b)=>a.at-b.at);
   const due=waiting[0]?.task;
@@ -68,5 +80,5 @@ export function CheckIns() {
 }
 export function ReminderPermission() {
   const t=useText(),[status,setStatus]=useState(''),s=useStore();
-  return <View style={{gap:8}}><Button title={t('Enable task reminders','تفعيل تذكيرات المهام')} secondary onPress={()=>void enableReminders().then(async granted=>{setStatus(granted?t('Reminders enabled','تم تفعيل التذكيرات'):t('Allow notifications in device settings. Web check-ins work while the app is open.','اسمح بالتنبيهات في إعدادات الجهاز. في المتصفح تظهر التذكيرات أثناء فتح التطبيق.'));if(granted)await scheduleCheckIns(Object.values(s.records).filter(r=>r.kind==='task') as unknown as Task[],s.scope,s.language,s.session?.user.name ?? '');}).catch(()=>setStatus(t('Could not enable reminders.','تعذّر تفعيل التذكيرات.')))}/>{!!status&&<Label>{status}</Label>}</View>;
+  return <View style={{gap:8}}><Button title={t('Enable task reminders','تفعيل تذكيرات المهام')} secondary onPress={()=>void enableReminders().then(async granted=>{setStatus(granted?t('Reminders enabled','تم تفعيل التذكيرات'):t('Allow notifications in device settings. Web check-ins work while the app is open.','اسمح بالتنبيهات في إعدادات الجهاز. في المتصفح تظهر التذكيرات أثناء فتح التطبيق.'));if(granted)await scheduleCheckIns(reminderItems(),s.language,s.session?.user.name ?? '',s.briefing);}).catch(()=>setStatus(t('Could not enable reminders.','تعذّر تفعيل التذكيرات.')))}/>{!!status&&<Label>{status}</Label>}</View>;
 }

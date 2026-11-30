@@ -12,6 +12,7 @@ import {VoiceInput} from '../VoiceInput';
 import {Button,Card,Eyebrow,Field,IconButton,Label,Notice,Page,styles,useText} from '../../app/ui';
 import {useTheme} from '../../app/theme';
 import {SchedulePicker} from './SchedulePicker';
+import {normalizeRepeat,repeatLabel} from '../../../../shared/recurrence';
 import {QUADRANTS} from './quadrants';
 type Draft=AssistantAction&{key:string};
 const isArabic=(s:string)=>/[؀-ۿ]/.test(s);
@@ -66,7 +67,7 @@ export function VoiceTask({close,initialText=''}:{close:()=>void;initialText?:st
       <View style={[styles.row,{justifyContent:'space-between'}]}><Eyebrow>{t(`${drafts.length} TASK${drafts.length===1?'':'S'} READY`,`${drafts.length} مهام جاهزة`)}</Eyebrow><Pressable accessibilityRole="button" onPress={()=>{setDrafts([]);setReply('');setRestored(false);}}><Text style={{color:c.accent,fontWeight:'600'}}>{t('Start over','ابدأ من جديد')}</Text></Pressable></View>
       {!!reply&&<Label small>{reply}</Label>}
       {clashCount>0&&<Notice tone="error">{t(clashCount===1?'One of these clashes with your schedule. Check the warning below.':`${clashCount} of these clash with your schedule. Check the warnings below.`,clashCount===1?'واحدة من دول متعارضة مع مواعيدك. شوف التنبيه تحت.':`${clashCount} منهم متعارضين مع مواعيدك. شوف التنبيهات تحت.`)}</Notice>}
-      {drafts.map(d=>{const q=QUADRANTS.find(x=>x.q===boardQuadrant({q:d.priority,due:d.due}))??QUADRANTS[1]!,expanded=open===d.key,clash=clashes.get(d.key);
+      {drafts.map(d=>{const q=QUADRANTS.find(x=>x.q===boardQuadrant({q:d.priority,due:d.due}))??QUADRANTS[1]!,expanded=open===d.key,clash=clashes.get(d.key),rule=normalizeRepeat(d.repeat,d.due);
         return <View key={d.key} style={{backgroundColor:c.surface,borderRadius:18,borderWidth:1,borderColor:c.line,overflow:'hidden'}}>
           <View style={{height:4,backgroundColor:c.q[q.q]}}/>
           <View style={{padding:14,gap:10}}>
@@ -75,9 +76,10 @@ export function VoiceTask({close,initialText=''}:{close:()=>void;initialText?:st
               <IconButton icon="close" size={32} label={t('Remove','حذف')} onPress={()=>setDrafts(list=>list.filter(x=>x.key!==d.key))}/></View>
             <View style={[styles.row,{gap:6}]}>
               {QUADRANTS.map(x=>{const on=x.q===q.q;return <Pressable key={x.q} accessibilityRole="button" accessibilityState={{selected:on}} accessibilityLabel={t(x.en,x.ar)} onPress={()=>edit(d.key,{priority:x.q})} style={{paddingHorizontal:10,paddingVertical:5,borderRadius:999,borderWidth:1,borderColor:on?c.q[x.q]:c.line,backgroundColor:on?c.q[x.q]:'transparent'}}><Text style={{fontSize:12,fontWeight:'700',color:on?'#fff':c.muted}}>{t(x.en,x.ar)}</Text></Pressable>;})}</View>
-            <Pressable accessibilityRole="button" onPress={()=>setOpen(expanded?null:d.key)}><Text style={{fontSize:13,fontWeight:'600',color:d.due?c.accent:c.muted}}>{d.due?`📅 ${d.due}${d.time?` · ${d.time}`:''}`:t('+ Add a date','+ أضف موعداً')}</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={()=>setOpen(expanded?null:d.key)}><Text style={{fontSize:13,fontWeight:'600',color:d.due||rule?c.accent:c.muted}}>{d.due?`📅 ${d.due}${d.time?` · ${d.time}`:''}`:rule?'':t('+ Add a date','+ أضف موعداً')}{rule?`${d.due?' · ':''}↻ ${repeatLabel(rule,s.language)}`:''}</Text></Pressable>
             {!!clash&&<Notice tone="error">{clash}</Notice>}
             {expanded&&<SchedulePicker due={d.due} time={d.time} onChange={(due,time)=>edit(d.key,{due,time})}/>}
+            {expanded&&!!rule&&<Button title={t("Don't repeat",'بدون تكرار')} secondary onPress={()=>edit(d.key,{repeat:null})}/>}
           </View></View>;})}
       <Button icon="check" title={drafts.length===1?t('Save this task','حفظ هذه المهمة'):t(`Save all ${drafts.length} tasks`,`حفظ كل المهام (${drafts.length})`)} disabled={!drafts.some(d=>d.title.trim())} onPress={()=>saveAll(drafts)}/>
       <Label small>{t('Nothing is added until you save. One Undo removes the whole batch.','لن يُضاف شيء قبل الحفظ. زر تراجع واحد يلغي الدفعة كلها.')}</Label></View>}
