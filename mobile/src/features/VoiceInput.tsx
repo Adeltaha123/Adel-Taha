@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {AppState,Pressable,Text,View} from 'react-native';
-import {AudioModule,RecordingPresets,setAudioModeAsync,useAudioRecorder,useAudioRecorderState} from 'expo-audio';
+import {RecordingPresets,setAudioModeAsync,useAudioRecorder,useAudioRecorderState} from 'expo-audio';
+import {microphoneAllowed} from '../platform/microphone';
 import * as Speech from 'expo-speech';
 import {discardRecording,forgetKept,keepRecording,keptRecording} from '../platform/voice';
 import {canListenLive,startLiveSpeech,stopTryingLive,type LiveSpeech} from '../platform/live-speech';
@@ -120,9 +121,17 @@ export function VoiceInput({available,onText,onBusyChange,compact=false,unavaila
     const run=++generation.current;transition('preparing');
     try{await Speech.stop();
       if(canListenLive()){before.current='';clock.current={total:0,since:0};setHeard('');if(await listen(run))return;}
-      const permission=await AudioModule.requestRecordingPermissionsAsync();if(!permission.granted)throw new Error(t('Allow microphone access in your device settings.','اسمح باستخدام الميكروفون في إعدادات الجهاز.'));if(run!==generation.current)return;
+      if(!await microphoneAllowed())throw new Error(t('Allow microphone access in your device settings.','اسمح باستخدام الميكروفون في إعدادات الجهاز.'));if(run!==generation.current)return;
       await setAudioModeAsync({allowsRecording:true,playsInSilentMode:true});await recorder.prepareToRecordAsync();if(run!==generation.current){await setAudioModeAsync({allowsRecording:false});return;}recorder.record();transition('recording');
-    }catch(e){if(alive.current&&run===generation.current){setError(e instanceof Error?e.message:String(e));transition('idle');}}
+    }catch(e){if(alive.current&&run===generation.current){setError(micProblem(e));transition('idle');}}
+  }
+  /** Why the microphone could not be opened, in words the person can act on. */
+  function micProblem(e:unknown){
+    const name=(e as {name?:string})?.name??'';
+    if(name==='NotAllowedError'||name==='SecurityError'||name==='PermissionDeniedError')return t('My PA is not allowed to use the microphone. Allow it in the browser: tap the icon next to the address (🔒 or ⓘ) → Permissions → Microphone → Allow, then try again. In the installed app, allow it in the phone\'s settings for the browser.','My PA مش مسموح له يستخدم الميكروفون. اسمح له من المتصفح: دوس على العلامة اللي جنب العنوان (🔒 أو ⓘ) ← الأذونات ← الميكروفون ← سماح، وجرّب تاني. لو فاتحه من الشاشة الرئيسية، اسمح للمتصفح بالميكروفون من إعدادات الموبايل.');
+    if(name==='NotFoundError'||name==='OverconstrainedError')return t('No microphone was found on this device.','مفيش ميكروفون على الجهاز ده.');
+    if(name==='NotReadableError'||name==='AbortError'||name==='TrackStartError')return t('The microphone is busy: another app or a call is using it. Close it and try again.','الميكروفون مشغول: فيه تطبيق تاني أو مكالمة بتستخدمه. اقفله وجرّب تاني.');
+    return e instanceof Error?e.message:String(e);
   }
   // The speaking time: the recorder reports it; in live mode it is counted here.
   useEffect(()=>{if(phase!=='recording'||!liveMode.current)return;const timer=setInterval(()=>setLiveMs(tick()),250);return()=>clearInterval(timer);},[phase]);

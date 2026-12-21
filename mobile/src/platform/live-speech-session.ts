@@ -25,13 +25,13 @@ const join = (...parts:string[]) => parts.map(p => p.trim()).filter(Boolean).joi
  * onEnd: called when the session ends without stop() — the code says why; stop() still returns what was heard.
  */
 export function liveSession(recognizer:Recognizer, onText:(text:string) => void, onEnd:(code:string) => void, cumulative = false): LiveSpeech {
-  let heard = '', finals = '', interim = '', stopping = false, done = false, fatal = '', emptyRuns = 0, runHeard = false;
+  let heard = '', finals = '', interim = '', stopping = false, done = false, fatal = '', emptyRuns = 0, quickRuns = 0, runHeard = false, runStarted = 0;
   let finish:((text:string) => void) | null = null;
   const text = () => join(heard, finals, interim);
   const giveUp = (code:string) => { complete(); setTimeout(() => onEnd(code), 0); };
   function complete() { if (done) return; done = true; heard = text(); finals = interim = ''; finish?.(heard); }
   function run() {
-    finals = interim = ''; runHeard = false;
+    finals = interim = ''; runHeard = false; runStarted = Date.now();
     try {
       recognizer.start({
         result(value, isFinal) {
@@ -48,8 +48,12 @@ export function liveSession(recognizer:Recognizer, onText:(text:string) => void,
           heard = text(); finals = interim = '';
           if (stopping) return complete();
           if (fatal) return giveUp(fatal);
-          // A recognizer that keeps ending at once without hearing anything is not working; give up rather than loop.
+          // A recognizer that keeps ending at once without hearing anything is broken, not hearing silence: say so,
+          // so the caller records instead. Runs that waited for speech and heard none are silence.
+          const quick = Date.now() - runStarted < 1500;
           emptyRuns = runHeard ? 0 : emptyRuns + 1;
+          quickRuns = runHeard || !quick ? 0 : quickRuns + 1;
+          if (quickRuns >= 3 && !text()) return giveUp('failed');
           if (emptyRuns >= 5) return giveUp('no-speech');
           run();
         },

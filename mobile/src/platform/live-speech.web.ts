@@ -14,8 +14,13 @@ interface BrowserRecognition {
 type Constructor = new () => BrowserRecognition;
 const browser = () => (window as unknown as { SpeechRecognition?:Constructor; webkitSpeechRecognition?:Constructor });
 let disabled = false;
+// Phone and tablet browsers record and send the audio instead. Their recognizers are not dependable: iPhone Safari
+// refuses to listen again after a pause without a new tap, and not at all in the home-screen app; Chrome on Android
+// stops and restarts by itself; and when one gives up it can keep the microphone, so recording cannot start either.
+// Recording, then transcription on the server, works on all of them.
+const phone = () => typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 /** Whether live recognition can be tried in this browser. */
-export function canListenLive() { return !disabled && typeof window !== 'undefined' && !!(browser().SpeechRecognition ?? browser().webkitSpeechRecognition); }
+export function canListenLive() { return !disabled && typeof window !== 'undefined' && !phone() && !!(browser().SpeechRecognition ?? browser().webkitSpeechRecognition); }
 /** After a failure that is not about permission (Brave, for example, has the API but always fails), record instead. */
 export function stopTryingLive() { disabled = true; }
 

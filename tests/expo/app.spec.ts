@@ -251,6 +251,54 @@ test('live voice falls back to recording when the browser recognizer does not wo
   await expect(page.getByRole('button',{ name:'Save this task',exact:true })).toBeVisible();
   expect(uploads).toBe(1);
 });
+test('a recognizer that ends at once without hearing anything is treated as broken: it records instead of "nothing heard"',async({page})=>{
+  // Like a phone whose speech service is off: every run ends straight away, with no error.
+  await page.addInitScript(()=>{
+    class Recognition { onresult:any=null;onerror:any=null;onend:any=null;lang='';continuous=false;interimResults=false;
+      start(){ setTimeout(()=>this.onend?.(),30); } stop(){} abort(){} }
+    (window as any).webkitSpeechRecognition=Recognition;
+  });
+  let uploads=0; await page.route('**/api/assistant/transcribe?*',route=>{ uploads++; return route.fulfill({ json:{ text:'Call the bank' } }); });
+  await openVoiceTasks(page,()=>({ reply:'One task.',actions:[{ type:'add_task',title:'Call the bank',due:null,time:null,targetId:null,priority:2 }] }));
+  await page.getByRole('button',{ name:'Start recording',exact:true }).click();
+  await expect(page.getByRole('button',{ name:'Stop recording',exact:true })).toBeVisible();
+  await page.waitForTimeout(1200);
+  await expect(page.getByText('Nothing was heard. Please try again.',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{ name:'Stop recording',exact:true }).click();
+  await expect(page.getByRole('button',{ name:'Save this task',exact:true })).toBeVisible();
+  expect(uploads).toBe(1);
+});
+test.describe('on a phone browser',()=>{
+  test.use({ userAgent:'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', hasTouch:true, isMobile:true });
+  test('voice records and is transcribed on the server, without the phone\'s own recognizer',async({page})=>{
+    await page.addInitScript(()=>{
+      (window as any).recognizerStarts=0;
+      class Recognition { onresult:any=null;onerror:any=null;onend:any=null;lang='';continuous=false;interimResults=false;
+        start(){ (window as any).recognizerStarts++; } stop(){} abort(){} }
+      (window as any).webkitSpeechRecognition=Recognition;
+    });
+    let uploads=0; await page.route('**/api/assistant/transcribe?*',route=>{ uploads++; return route.fulfill({ json:{ text:'كلم البنك بكرة' } }); });
+    await openVoiceTasks(page,()=>({ reply:'One task.',actions:[{ type:'add_task',title:'كلم البنك',due:null,time:null,targetId:null,priority:2 }] }));
+    await page.getByRole('button',{ name:'Start recording',exact:true }).click();
+    await expect(page.getByRole('button',{ name:'Stop recording',exact:true })).toBeVisible();
+    await page.waitForTimeout(1200);
+    await page.getByRole('button',{ name:'Stop recording',exact:true }).click();
+    await expect(page.getByRole('button',{ name:'Save this task',exact:true })).toBeVisible();
+    expect(uploads).toBe(1);
+    expect(await page.evaluate(()=>(window as any).recognizerStarts)).toBe(0);
+  });
+  test('a busy or blocked microphone gets its real explanation',async({page})=>{
+    await page.addInitScript(()=>{
+      const errors=['NotReadableError','NotAllowedError']; let n=0;
+      navigator.mediaDevices.getUserMedia=async()=>{ throw new DOMException('mic', errors[Math.min(n++,1)]!); };
+    });
+    await openVoiceTasks(page,()=>({ reply:'',actions:[] }));
+    await page.getByRole('button',{ name:'Start recording',exact:true }).click();
+    await expect(page.getByText(/^The microphone is busy: another app or a call is using it\./)).toBeVisible();
+    await page.getByRole('button',{ name:'Start recording',exact:true }).click();
+    await expect(page.getByText(/^My PA is not allowed to use the microphone\. Allow it in the browser/)).toBeVisible();
+  });
+});
 test('Expo account sync isolates device records and imports explicitly',async ({ page }) => {
   await page.goto('/'); await page.getByRole('button',{name:'Continue offline',exact:true}).click(); await page.getByRole('button',{ name:'Library',exact:true }).click(); await page.getByRole('button',{ name:'Notes',exact:true }).click();
   await page.getByLabel('New note',{ exact:true }).fill('Device note'); await page.getByRole('button',{ name:'Add',exact:true }).click();
